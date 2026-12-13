@@ -1,127 +1,55 @@
 {
   "schemaVersion": 1,
-  "id": "now-playing-clock",
-  "name": "Now Playing Clock",
-  "version": "1.6.2",
+  "id": "camera-quick-actions",
+  "name": "Camera Quick Actions",
+  "version": "0.1.0",
   "apiVersion": 1,
   "minAndroidSdk": 24,
-  "minAppVersion": "2026.12.16",
-  "entryClass": "io.github.mrgrlscz.nowplayingclock.NowPlayingClockPlugin",
-  "description": "Shows the time, date and battery level at the top of the screen, centered, over full-screen Now Playing.",
+  "minAppVersion": "2026.11.14",
+  "entryClass": "io.github.mrgrlscz.cameraquickactions.CameraQuickActionsPlugin",
+  "description": "Adds up to four buttons over Kiosk Satellite's camera views. Each button runs an action you choose, such as a Home Assistant service or script.",
   "author": "mrgrlscz",
   "license": "Apache-2.0",
-  "icon": "icon.png",
   "capabilities": [
     "overlay",
-    "host.read"
+    "host.read",
+    "host.control"
   ],
   "settings": [
     {
-      "key": "displayMode",
-      "type": "select",
-      "title": "Show the bar",
-      "default": "Only during Now Playing",
-      "options": [
-        "Only during Now Playing",
-        "Always"
-      ],
-      "group": "Display",
-      "description": "When the time, date and battery bar is visible."
-    },
-    {
-      "key": "showTime",
-      "type": "boolean",
-      "title": "Show time",
-      "default": true,
-      "group": "Time",
-      "description": "Show the time in the bar."
-    },
-    {
-      "key": "use24h",
-      "type": "boolean",
-      "title": "24-hour format",
-      "default": true,
-      "group": "Time",
-      "visibleWhen": {
-        "key": "showTime",
-        "equals": true
+      "key": "buttons",
+      "type": "list",
+      "title": "Buttons",
+      "group": "Buttons",
+      "addTitle": "Add button",
+      "maxItems": 4,
+      "description": "Up to four buttons, shown at the top left of every camera view. Each one runs the action you pick, with the same chooser as Gestures: a Home Assistant service or script, a dashboard view and more.",
+      "row": {
+        "title": "label",
+        "subtitle": "action"
       },
-      "description": "Turn off for a 12-hour clock with AM/PM."
-    },
-    {
-      "key": "showDate",
-      "type": "boolean",
-      "title": "Show date",
-      "default": false,
-      "group": "Date",
-      "description": "Show the date after the time."
-    },
-    {
-      "key": "dateFormat",
-      "type": "select",
-      "title": "Date format",
-      "default": "Short",
-      "options": [
-        "Short",
-        "Long",
-        "Long with year",
-        "Numeric",
-        "Numeric short"
-      ],
-      "group": "Date",
-      "visibleWhen": {
-        "key": "showDate",
-        "equals": true
-      },
-      "description": "Short: Sat 12 Dec. Long: Saturday 12 December. Numeric: 12/12/2026. Numeric short: 12/12. Day and month names follow the device language."
-    },
-    {
-      "key": "showBattery",
-      "type": "boolean",
-      "title": "Show battery level",
-      "default": true,
-      "group": "Battery",
-      "description": "Show the battery level at the end of the bar."
-    },
-    {
-      "key": "floatingText",
-      "type": "boolean",
-      "title": "Floating text",
-      "default": false,
-      "group": "Style",
-      "description": "Remove the background: the text floats over the screen with a light shadow to stay readable."
-    },
-    {
-      "key": "textColor",
-      "type": "color",
-      "title": "Text color",
-      "default": "#FFFFFF",
-      "group": "Style",
-      "description": "Color of the time, date and battery text. White by default."
-    },
-    {
-      "key": "sizeNoLyrics",
-      "type": "number",
-      "title": "Text size without lyrics",
-      "default": 48,
-      "min": 12,
-      "max": 72,
-      "step": 2,
-      "unit": "sp",
-      "group": "Text size",
-      "description": "Text size when Now Playing shows neither the lyrics nor the queue."
-    },
-    {
-      "key": "sizeLyrics",
-      "type": "number",
-      "title": "Text size with lyrics or queue",
-      "default": 16,
-      "min": 12,
-      "max": 72,
-      "step": 2,
-      "unit": "sp",
-      "group": "Text size",
-      "description": "Text size while the lyrics or the queue show. Kiosk Satellite tells the plugin when that is the case, so the size switches by itself."
+      "default": [],
+      "fields": [
+        {
+          "key": "label",
+          "type": "string",
+          "title": "Label",
+          "required": true
+        },
+        {
+          "key": "action",
+          "type": "action",
+          "title": "Action",
+          "required": true
+        },
+        {
+          "key": "holdToRun",
+          "type": "boolean",
+          "title": "Hold to run",
+          "default": false,
+          "description": "Run the action only after you hold the button for a moment, for a door or a gate."
+        }
+      ]
     }
   ]
 }
