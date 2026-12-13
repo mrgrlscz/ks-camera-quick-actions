@@ -42,8 +42,12 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
 
     private volatile PluginHost host;
     private volatile List<ButtonDef> defs = Collections.<ButtonDef>emptyList();
+    private volatile String position = "Top left";
+    private volatile boolean vertical = false;
     private volatile boolean cameraView = false;
+
     private boolean shown = false;
+    private String shownAnchor = null;
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -52,6 +56,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private KsTheme theme;
     private Context viewContext;
     private List<ButtonDef> builtFor;
+    private boolean builtVertical;
 
     private final Runnable applyNow = new Runnable() {
         @Override public void run() {
@@ -100,6 +105,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         main.removeCallbacksAndMessages(null);
         synchronized (this) {
             shown = false;
+            shownAnchor = null;
         }
     }
 
@@ -149,21 +155,35 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
             }
         }
         defs = out;
+
+        Object pos = settings.get("position");
+        position = pos == null ? "Top left" : String.valueOf(pos);
+        vertical = "Vertical".equals(settings.get("orientation"));
+    }
+
+    private String anchorFor(String pos) {
+        if ("Top right".equals(pos)) return OverlaySpec.TOP_RIGHT;
+        if ("Bottom left".equals(pos)) return OverlaySpec.BOTTOM_LEFT;
+        if ("Bottom right".equals(pos)) return OverlaySpec.BOTTOM_RIGHT;
+        return OverlaySpec.TOP_LEFT;
     }
 
     private synchronized void refresh() {
         PluginHost h = host;
         if (h == null) return;
-        if (!shown) {
-            showBar(h);
+        String anchor = anchorFor(position);
+        // The corner is fixed when the overlay is created, so a new corner replaces the overlay.
+        if (!shown || !anchor.equals(shownAnchor)) {
+            showBar(h, anchor);
             shown = true;
+            shownAnchor = anchor;
         }
         main.post(applyNow);
     }
 
-    private void showBar(PluginHost h) {
+    private void showBar(PluginHost h, String anchor) {
         h.showOverlay(KEY,
-                OverlaySpec.at(OverlaySpec.TOP_LEFT)
+                OverlaySpec.at(anchor)
                         .inset(12)
                         .layer(OverlaySpec.LAYER_VIEWS)
                         .closeOnBack(false),
@@ -203,7 +223,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         return Math.round(value * density);
     }
 
-    /** Rebuilds the buttons when the setting changed, then shows or hides the row. */
+    /** Rebuilds the buttons when the setting or the orientation changed, then shows or hides the row. */
     private void rebuild() {
         LinearLayout root = rootView;
         KsTheme t = theme;
@@ -211,16 +231,24 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         if (root == null || t == null || ctx == null) return;
 
         List<ButtonDef> list = defs;
-        if (builtFor != list) {
+        boolean vert = vertical;
+        if (builtFor != list || builtVertical != vert) {
             root.removeAllViews();
+            root.setOrientation(vert ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
             for (ButtonDef def : list) {
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        vert ? LinearLayout.LayoutParams.MATCH_PARENT
+                                : LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT);
-                lp.rightMargin = dp(8);
+                if (vert) {
+                    lp.bottomMargin = dp(8);
+                } else {
+                    lp.rightMargin = dp(8);
+                }
                 root.addView(makeButton(def, ctx, t), lp);
             }
             builtFor = list;
+            builtVertical = vert;
         }
         boolean show = cameraView && !list.isEmpty();
         root.setVisibility(show ? View.VISIBLE : View.GONE);
