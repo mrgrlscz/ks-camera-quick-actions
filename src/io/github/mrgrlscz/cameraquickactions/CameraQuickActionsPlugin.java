@@ -24,7 +24,9 @@ import me.jxl.kiosk.plugins.PluginHost;
 
 /** Shows up to four buttons over the camera views. Each one runs an action chosen in the settings. */
 public class CameraQuickActionsPlugin implements KioskPlugin {
-    private static final String KEY = "buttons";
+    // Two keys, used in turn: a new corner builds a fresh overlay instead of replacing the old one.
+    private static final String KEY_A = "buttons-a";
+    private static final String KEY_B = "buttons-b";
     private static final int MAX_BUTTONS = 4;
 
     /** One row of the Buttons setting. */
@@ -48,6 +50,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
 
     private boolean shown = false;
     private String shownAnchor = null;
+    private String currentKey = KEY_A;
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -172,17 +175,28 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         PluginHost h = host;
         if (h == null) return;
         String anchor = anchorFor(position);
-        // The corner is fixed when the overlay is created, so a new corner replaces the overlay.
-        if (!shown || !anchor.equals(shownAnchor)) {
-            showBar(h, anchor);
+        if (!shown) {
+            currentKey = KEY_A;
+            showBar(h, anchor, currentKey);
             shown = true;
+            shownAnchor = anchor;
+        } else if (!anchor.equals(shownAnchor)) {
+            // A new corner: build a fresh overlay under the other key, then remove the old one.
+            String old = currentKey;
+            currentKey = KEY_A.equals(old) ? KEY_B : KEY_A;
+            showBar(h, anchor, currentKey);
+            try {
+                h.hideOverlay(old);
+            } catch (Throwable t) {
+                h.log("Could not hide the old overlay: " + t);
+            }
             shownAnchor = anchor;
         }
         main.post(applyNow);
     }
 
-    private void showBar(PluginHost h, String anchor) {
-        h.showOverlay(KEY,
+    private void showBar(PluginHost h, String anchor, String key) {
+        h.showOverlay(key,
                 OverlaySpec.at(anchor)
                         .inset(12)
                         .layer(OverlaySpec.LAYER_VIEWS)
@@ -225,14 +239,15 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
 
     /** Rebuilds the buttons when the setting or the orientation changed, then shows or hides the row. */
     private void rebuild() {
-        LinearLayout root = rootView;
+        final LinearLayout root = rootView;
         KsTheme t = theme;
         Context ctx = viewContext;
         if (root == null || t == null || ctx == null) return;
 
         List<ButtonDef> list = defs;
         boolean vert = vertical;
-        if (builtFor != list || builtVertical != vert) {
+        boolean changed = builtFor != list || builtVertical != vert;
+        if (changed) {
             root.removeAllViews();
             root.setOrientation(vert ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
             for (ButtonDef def : list) {
@@ -250,8 +265,22 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
             builtFor = list;
             builtVertical = vert;
         }
+
         boolean show = cameraView && !list.isEmpty();
-        root.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (changed && show && root.getVisibility() == View.VISIBLE) {
+            // Kiosk Satellite sizes the overlay when it appears: hide the row for a moment so
+            // that it is measured again at its new shape.
+            root.setVisibility(View.GONE);
+            root.post(new Runnable() {
+                @Override public void run() {
+                    if (root == rootView && cameraView && !defs.isEmpty()) {
+                        root.setVisibility(View.VISIBLE);
+                    }
+                }
+            });
+        } else {
+            root.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
     }
 
     private TextView makeButton(final ButtonDef def, Context ctx, KsTheme t) {
@@ -283,54 +312,4 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                     flash(tv, def.label, "Hold");
                 }
             });
-            tv.setOnLongClickListener(new View.OnLongClickListener() {
-                @Override
-                public boolean onLongClick(View v) {
-                    run(def, tv);
-                    return true;
-                }
-            });
-        } else {
-            tv.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    run(def, tv);
-                }
-            });
-        }
-        return tv;
-    }
-
-    private void run(final ButtonDef def, final TextView tv) {
-        final PluginHost h = host;
-        if (h == null) return;
-        try {
-            h.runAction("buttons." + def.index + ".action", new PluginHost.CommandCallback() {
-                @Override
-                public void onResult(final boolean ok, Object data, final String error) {
-                    main.post(new Runnable() {
-                        @Override public void run() {
-                            flash(tv, def.label, ok ? "OK" : "Error");
-                        }
-                    });
-                    if (!ok) {
-                        h.status("Action failed: " + error, true);
-                    }
-                }
-            });
-        } catch (Throwable t) {
-            h.log("Could not run the action: " + t);
-            flash(tv, def.label, "Error");
-        }
-    }
-
-    /** Shows a short message on a button, then puts its label back. */
-    private void flash(final TextView tv, final String label, String message) {
-        tv.setText(message);
-        main.postDelayed(new Runnable() {
-            @Override public void run() {
-                tv.setText(label);
-            }
-        }, 1500);
-    }
-}
+            tv.setOnLongClickListener(
