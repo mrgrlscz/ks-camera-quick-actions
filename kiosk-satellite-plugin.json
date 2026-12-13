@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "camera-quick-actions",
   "name": "Camera Quick Actions",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "apiVersion": 1,
   "minAndroidSdk": 24,
   "minAppVersion": "2026.12.16",
@@ -64,7 +64,7 @@
         "Bottom right"
       ],
       "group": "Layout",
-      "description": "Which corner of the camera view the buttons sit in."
+      "description": "Which corner of the camera view the buttons sit in. If you change it while a camera view is open, the buttons may only appear in the new corner the next time you open a camera view."
     },
     {
       "key": "orientation",
