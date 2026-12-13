@@ -312,4 +312,54 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                     flash(tv, def.label, "Hold");
                 }
             });
-            tv.setOnLongClickListener(
+            tv.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View v) {
+                    run(def, tv);
+                    return true;
+                }
+            });
+        } else {
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    run(def, tv);
+                }
+            });
+        }
+        return tv;
+    }
+
+    private void run(final ButtonDef def, final TextView tv) {
+        final PluginHost h = host;
+        if (h == null) return;
+        try {
+            h.runAction("buttons." + def.index + ".action", new PluginHost.CommandCallback() {
+                @Override
+                public void onResult(final boolean ok, Object data, final String error) {
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            flash(tv, def.label, ok ? "OK" : "Error");
+                        }
+                    });
+                    if (!ok) {
+                        h.status("Action failed: " + error, true);
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            h.log("Could not run the action: " + t);
+            flash(tv, def.label, "Error");
+        }
+    }
+
+    /** Shows a short message on a button, then puts its label back. */
+    private void flash(final TextView tv, final String label, String message) {
+        tv.setText(message);
+        main.postDelayed(new Runnable() {
+            @Override public void run() {
+                tv.setText(label);
+            }
+        }, 1500);
+    }
+}
