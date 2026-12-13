@@ -2,19 +2,24 @@
 package io.github.mrgrlscz.cameraquickactions;
 
 import android.content.Context;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import me.jxl.kiosk.plugins.KioskPlugin;
 import me.jxl.kiosk.plugins.KsTheme;
@@ -22,23 +27,53 @@ import me.jxl.kiosk.plugins.OverlayFactory;
 import me.jxl.kiosk.plugins.OverlaySpec;
 import me.jxl.kiosk.plugins.PluginHost;
 
-/** Shows up to four buttons over the camera views. Each one runs an action chosen in the settings. */
+/** Shows up to four round buttons over the camera views. Each one runs an action chosen in the settings. */
 public class CameraQuickActionsPlugin implements KioskPlugin {
-    // Two keys, used in turn: a new corner builds a fresh overlay instead of replacing the old one.
-    private static final String KEY_A = "buttons-a";
-    private static final String KEY_B = "buttons-b";
+    private static final String KEY = "buttons";
+    private static final String ENTITY_PREFIX = "ks.ha.entity.";
     private static final int MAX_BUTTONS = 4;
+    private static final int SIZE_DP = 60;
+    private static final int ICON_PADDING_DP = 16;
+    private static final int GAP_DP = 12;
+    private static final Set<String> ACTIVE_STATES = new HashSet<String>(Arrays.asList(
+            "on", "open", "opening", "unlocked", "unlocking", "playing", "home", "active"));
 
     /** One row of the Buttons setting. */
     private static final class ButtonDef {
         final int index;
-        final String label;
+        final String entity;
+        final String icon;
         final boolean hold;
 
-        ButtonDef(int index, String label, boolean hold) {
+        ButtonDef(int index, String entity, String icon, boolean hold) {
             this.index = index;
-            this.label = label;
+            this.entity = entity;
+            this.icon = icon;
             this.hold = hold;
+        }
+    }
+
+    /** What the plugin knows about a followed entity. */
+    private static final class EntityInfo {
+        final String state;
+        final String icon;
+        final String deviceClass;
+
+        EntityInfo(String state, String icon, String deviceClass) {
+            this.state = state;
+            this.icon = icon;
+            this.deviceClass = deviceClass;
+        }
+    }
+
+    /** A button on screen. */
+    private static final class Holder {
+        final ButtonDef def;
+        final ImageView view;
+
+        Holder(ButtonDef def, ImageView view) {
+            this.def = def;
+            this.view = view;
         }
     }
 
@@ -48,9 +83,10 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private volatile boolean vertical = false;
     private volatile boolean cameraView = false;
 
+    private final Map<String, EntityInfo> entities = new ConcurrentHashMap<String, EntityInfo>();
+    private final Set<String> subscribed = new HashSet<String>();
     private boolean shown = false;
     private String shownAnchor = null;
-    private String currentKey = KEY_A;
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -60,6 +96,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private Context viewContext;
     private List<ButtonDef> builtFor;
     private boolean builtVertical;
+    private final List<Holder> holders = new ArrayList<Holder>();
 
     private final Runnable applyNow = new Runnable() {
         @Override public void run() {
@@ -75,11 +112,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     public void start(PluginHost host, Map<String, Object> settings) throws Exception {
         this.host = host;
         applySettings(settings);
-        try {
-            host.subscribe("navigation.view");
-        } catch (Throwable t) {
-            host.log("Could not subscribe to navigation.view: " + t);
-        }
+        subscribeSafely("navigation.view");
         readInitialView();
         refresh();
     }
@@ -100,6 +133,8 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         if ("ks.navigation.view".equals(event)) {
             applyView(payload);
             refresh();
+        } else if (event != null && event.startsWith(ENTITY_PREFIX)) {
+            applyEntity(event.substring(ENTITY_PREFIX.length()), payload);
         }
     }
 
@@ -109,6 +144,20 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         synchronized (this) {
             shown = false;
             shownAnchor = null;
+            subscribed.clear();
+        }
+        entities.clear();
+    }
+
+    private boolean subscribeSafely(String name) {
+        PluginHost h = host;
+        if (h == null) return false;
+        try {
+            h.subscribe(name);
+            return true;
+        } catch (Throwable t) {
+            h.log("Could not subscribe to " + name + ": " + t);
+            return false;
         }
     }
 
@@ -141,6 +190,23 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         }
     }
 
+    private void applyEntity(String entityId, Map<String, Object> payload) {
+        Object st = payload.get("state");
+        String state = st == null ? "" : String.valueOf(st);
+        String icon = "";
+        String deviceClass = "";
+        Object attrs = payload.get("attributes");
+        if (attrs instanceof Map) {
+            Map<?, ?> a = (Map<?, ?>) attrs;
+            Object i = a.get("icon");
+            if (i != null) icon = String.valueOf(i);
+            Object d = a.get("device_class");
+            if (d != null) deviceClass = String.valueOf(d);
+        }
+        entities.put(entityId, new EntityInfo(state, icon, deviceClass));
+        main.post(applyNow);
+    }
+
     private void applySettings(Map<String, Object> settings) {
         List<ButtonDef> out = new ArrayList<ButtonDef>();
         Object raw = settings.get("buttons");
@@ -150,11 +216,12 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                 Object row = rows.get(i);
                 if (!(row instanceof Map)) continue;
                 Map<?, ?> map = (Map<?, ?>) row;
-                Object label = map.get("label");
-                if (label == null) continue;
-                String text = String.valueOf(label).trim();
-                if (text.length() == 0) continue;
-                out.add(new ButtonDef(i, text, Boolean.TRUE.equals(map.get("holdToRun"))));
+                Object entity = map.get("entity");
+                Object icon = map.get("icon");
+                out.add(new ButtonDef(i,
+                        entity == null ? "" : String.valueOf(entity).trim(),
+                        icon == null ? "" : String.valueOf(icon).trim(),
+                        Boolean.TRUE.equals(map.get("holdToRun"))));
             }
         }
         defs = out;
@@ -174,29 +241,40 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private synchronized void refresh() {
         PluginHost h = host;
         if (h == null) return;
-        String anchor = anchorFor(position);
-        if (!shown) {
-            currentKey = KEY_A;
-            showBar(h, anchor, currentKey);
-            shown = true;
-            shownAnchor = anchor;
-        } else if (!anchor.equals(shownAnchor)) {
-            // A new corner: build a fresh overlay under the other key, then remove the old one.
-            String old = currentKey;
-            currentKey = KEY_A.equals(old) ? KEY_B : KEY_A;
-            showBar(h, anchor, currentKey);
-            try {
-                h.hideOverlay(old);
-            } catch (Throwable t) {
-                h.log("Could not hide the old overlay: " + t);
+
+        // Follow the entities of the buttons, and stop following the ones that are gone.
+        Set<String> wanted = new HashSet<String>();
+        for (ButtonDef def : defs) {
+            if (def.entity.length() > 0) wanted.add(def.entity);
+        }
+        for (String id : wanted) {
+            if (!subscribed.contains(id) && subscribeSafely("ha.entity." + id)) {
+                subscribed.add(id);
             }
+        }
+        for (String id : new ArrayList<String>(subscribed)) {
+            if (!wanted.contains(id)) {
+                try {
+                    h.unsubscribe("ha.entity." + id);
+                } catch (Throwable t) {
+                    // Nothing to do.
+                }
+                subscribed.remove(id);
+                entities.remove(id);
+            }
+        }
+
+        String anchor = anchorFor(position);
+        if (!shown || !anchor.equals(shownAnchor)) {
+            showBar(h, anchor);
+            shown = true;
             shownAnchor = anchor;
         }
         main.post(applyNow);
     }
 
-    private void showBar(PluginHost h, String anchor, String key) {
-        h.showOverlay(key,
+    private void showBar(PluginHost h, String anchor) {
+        h.showOverlay(KEY,
                 OverlaySpec.at(anchor)
                         .inset(12)
                         .layer(OverlaySpec.LAYER_VIEWS)
@@ -226,6 +304,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                             theme = null;
                             viewContext = null;
                             builtFor = null;
+                            holders.clear();
                         }
                     }
                 });
@@ -237,109 +316,178 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         return Math.round(value * density);
     }
 
-    /** Rebuilds the buttons when the setting or the orientation changed, then shows or hides the row. */
+    /** A theme color, or the fallback role when this Kiosk Satellite does not know the first one. */
+    private int color(String role, String fallback) {
+        KsTheme t = theme;
+        try {
+            return t.color(role);
+        } catch (Throwable e) {
+            return t.color(fallback);
+        }
+    }
+
+    /** Rebuilds the buttons when the setting or the orientation changed, then refreshes them. */
     private void rebuild() {
-        final LinearLayout root = rootView;
+        LinearLayout root = rootView;
         KsTheme t = theme;
         Context ctx = viewContext;
         if (root == null || t == null || ctx == null) return;
 
         List<ButtonDef> list = defs;
         boolean vert = vertical;
-        boolean changed = builtFor != list || builtVertical != vert;
-        if (changed) {
+        if (builtFor != list || builtVertical != vert) {
             root.removeAllViews();
+            holders.clear();
             root.setOrientation(vert ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
             for (ButtonDef def : list) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        vert ? LinearLayout.LayoutParams.MATCH_PARENT
-                                : LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(SIZE_DP), dp(SIZE_DP));
                 if (vert) {
-                    lp.bottomMargin = dp(8);
+                    lp.bottomMargin = dp(GAP_DP);
                 } else {
-                    lp.rightMargin = dp(8);
+                    lp.rightMargin = dp(GAP_DP);
                 }
-                root.addView(makeButton(def, ctx, t), lp);
+                root.addView(makeButton(def, ctx), lp);
             }
             builtFor = list;
             builtVertical = vert;
         }
-
+        updateVisuals();
         boolean show = cameraView && !list.isEmpty();
-        if (changed && show && root.getVisibility() == View.VISIBLE) {
-            // Kiosk Satellite sizes the overlay when it appears: hide the row for a moment so
-            // that it is measured again at its new shape.
-            root.setVisibility(View.GONE);
-            root.post(new Runnable() {
-                @Override public void run() {
-                    if (root == rootView && cameraView && !defs.isEmpty()) {
-                        root.setVisibility(View.VISIBLE);
-                    }
-                }
-            });
-        } else {
-            root.setVisibility(show ? View.VISIBLE : View.GONE);
+        root.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    private boolean isActive(EntityInfo info) {
+        return info != null && ACTIVE_STATES.contains(info.state);
+    }
+
+    /** Colors and icons of every button, from the state of its entity. */
+    private void updateVisuals() {
+        if (theme == null) return;
+        for (Holder holder : holders) {
+            ButtonDef def = holder.def;
+            EntityInfo info = def.entity.length() > 0 ? entities.get(def.entity) : null;
+            boolean active = isActive(info);
+
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(color(active ? "primary" : "surfaceContainerHigh", "surface"));
+            holder.view.setBackground(circle);
+
+            String role = active ? "onPrimary" : "onSurface";
+            holder.view.setImageDrawable(pickIcon(def, info, active, role));
+            boolean unavailable = info != null && "unavailable".equals(info.state);
+            holder.view.setAlpha(unavailable ? 0.4f : 1f);
         }
     }
 
-    private TextView makeButton(final ButtonDef def, Context ctx, KsTheme t) {
-        final TextView tv = new TextView(ctx);
-        t.styleText(tv, 16, 600, "onSurface");
-        tv.setText(def.label);
-        tv.setGravity(Gravity.CENTER);
-        tv.setBackground(t.card());
-        tv.setPadding(dp(16), dp(10), dp(16), dp(10));
+    private Drawable pickIcon(ButtonDef def, EntityInfo info, boolean active, String role) {
+        List<String> candidates = new ArrayList<String>();
+        if (def.icon.length() > 0) candidates.add(def.icon);
+        if (info != null && info.icon.startsWith("mdi:")) candidates.add(info.icon);
+        String domain = def.entity.indexOf('.') > 0
+                ? def.entity.substring(0, def.entity.indexOf('.')) : "";
+        candidates.add(defaultIcon(domain, info, active));
+        candidates.add("mdi:gesture-tap-button");
+        for (String name : candidates) {
+            try {
+                Drawable d = theme.icon(name, role);
+                if (d != null) return d;
+            } catch (Throwable e) {
+                // Try the next one.
+            }
+        }
+        return null;
+    }
+
+    private String defaultIcon(String domain, EntityInfo info, boolean active) {
+        String deviceClass = info == null ? "" : info.deviceClass;
+        if ("lock".equals(domain)) return active ? "mdi:lock-open-variant" : "mdi:lock";
+        if ("light".equals(domain)) return active ? "mdi:lightbulb-on" : "mdi:lightbulb-outline";
+        if ("switch".equals(domain) || "input_boolean".equals(domain)) {
+            return active ? "mdi:toggle-switch" : "mdi:toggle-switch-off";
+        }
+        if ("cover".equals(domain)) {
+            if ("garage".equals(deviceClass)) return active ? "mdi:garage-open" : "mdi:garage";
+            if ("gate".equals(deviceClass)) return active ? "mdi:gate-open" : "mdi:gate";
+            if ("door".equals(deviceClass)) return active ? "mdi:door-open" : "mdi:door-closed";
+            if ("window".equals(deviceClass)) return active ? "mdi:window-open" : "mdi:window-closed";
+            return active ? "mdi:window-shutter-open" : "mdi:window-shutter";
+        }
+        if ("script".equals(domain)) return "mdi:script-text-play";
+        if ("scene".equals(domain)) return "mdi:palette";
+        if ("automation".equals(domain)) return "mdi:robot";
+        if ("fan".equals(domain)) return "mdi:fan";
+        return "mdi:gesture-tap-button";
+    }
+
+    private ImageView makeButton(final ButtonDef def, Context ctx) {
+        final ImageView iv = new ImageView(ctx);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int pad = dp(ICON_PADDING_DP);
+        iv.setPadding(pad, pad, pad, pad);
+        final Holder holder = new Holder(def, iv);
+        holders.add(holder);
 
         // Press feedback. Returning false lets the click and long click still happen.
-        tv.setOnTouchListener(new View.OnTouchListener() {
+        iv.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent e) {
                 int action = e.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN) {
-                    v.setAlpha(0.6f);
+                    v.setScaleX(0.92f);
+                    v.setScaleY(0.92f);
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    v.setAlpha(1f);
+                    v.setScaleX(1f);
+                    v.setScaleY(1f);
                 }
                 return false;
             }
         });
 
         if (def.hold) {
-            tv.setOnClickListener(new View.OnClickListener() {
+            iv.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    flash(tv, def.label, "Hold");
+                    pulse(v);
                 }
             });
-            tv.setOnLongClickListener(new View.OnLongClickListener() {
+            iv.setOnLongClickListener(new View.OnLongClickListener() {
                 @Override
                 public boolean onLongClick(View v) {
-                    run(def, tv);
+                    run(holder);
                     return true;
                 }
             });
         } else {
-            tv.setOnClickListener(new View.OnClickListener() {
+            iv.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    run(def, tv);
+                    run(holder);
                 }
             });
         }
-        return tv;
+        return iv;
     }
 
-    private void run(final ButtonDef def, final TextView tv) {
+    /** A small bounce, to say that this button has to be held. */
+    private void pulse(final View v) {
+        v.animate().scaleX(1.15f).scaleY(1.15f).setDuration(120).withEndAction(new Runnable() {
+            @Override public void run() {
+                v.animate().scaleX(1f).scaleY(1f).setDuration(120);
+            }
+        });
+    }
+
+    private void run(final Holder holder) {
         final PluginHost h = host;
         if (h == null) return;
         try {
-            h.runAction("buttons." + def.index + ".action", new PluginHost.CommandCallback() {
+            h.runAction("buttons." + holder.def.index + ".action", new PluginHost.CommandCallback() {
                 @Override
                 public void onResult(final boolean ok, Object data, final String error) {
                     main.post(new Runnable() {
                         @Override public void run() {
-                            flash(tv, def.label, ok ? "OK" : "Error");
+                            flash(holder, ok);
                         }
                     });
                     if (!ok) {
@@ -349,17 +497,17 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
             });
         } catch (Throwable t) {
             h.log("Could not run the action: " + t);
-            flash(tv, def.label, "Error");
+            flash(holder, false);
         }
     }
 
-    /** Shows a short message on a button, then puts its label back. */
-    private void flash(final TextView tv, final String label, String message) {
-        tv.setText(message);
-        main.postDelayed(new Runnable() {
-            @Override public void run() {
-                tv.setText(label);
-            }
-        }, 1500);
+    /** Colors a button green or red for a moment, then puts its normal look back. */
+    private void flash(Holder holder, boolean ok) {
+        if (theme == null) return;
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(ok ? color("success", "primary") : color("error", "outline"));
+        holder.view.setBackground(circle);
+        main.postDelayed(applyNow, 900);
     }
 }
