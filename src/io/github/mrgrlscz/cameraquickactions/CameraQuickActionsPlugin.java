@@ -33,9 +33,11 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private static final String KEY = "buttons";
     private static final String ENTITY_PREFIX = "ks.ha.entity.";
     private static final int MAX_BUTTONS = 4;
-    private static final int SIZE_DP = 60;
-    private static final int ICON_PADDING_DP = 12;
+    private static final int DEFAULT_SIZE_DP = 60;
+    private static final float ICON_PADDING_RATIO = 0.2f;
     private static final int GAP_DP = 12;
+    private static final int EDGE_DP = 12;
+    private static final long FLASH_MS = 1000;
     private static final Set<String> ACTIVE_STATES = new HashSet<String>(Arrays.asList(
             "on", "open", "opening", "unlocked", "unlocking", "playing", "home", "active"));
 
@@ -100,6 +102,8 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private volatile List<ButtonDef> defs = Collections.<ButtonDef>emptyList();
     private volatile String position = "Top left";
     private volatile boolean vertical = false;
+    private volatile int buttonSize = DEFAULT_SIZE_DP;
+    private volatile boolean reserveSpace = false;
     private volatile boolean cameraView = false;
 
     private final Map<String, EntityInfo> entities = new ConcurrentHashMap<String, EntityInfo>();
@@ -115,6 +119,8 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private Context viewContext;
     private List<ButtonDef> builtFor;
     private boolean builtVertical;
+    private int builtSize;
+    private String lastInsets;
     private final List<Holder> holders = new ArrayList<Holder>();
 
     private final Runnable applyNow = new Runnable() {
@@ -166,6 +172,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
             subscribed.clear();
         }
         entities.clear();
+        lastInsets = null;
     }
 
     private boolean subscribeSafely(String name) {
@@ -283,6 +290,11 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         Object pos = settings.get("position");
         position = pos == null ? "Top left" : String.valueOf(pos);
         vertical = "Vertical".equals(settings.get("orientation"));
+        Object size = settings.get("buttonSize");
+        buttonSize = size instanceof Number
+                ? Math.max(40, Math.min(120, ((Number) size).intValue()))
+                : DEFAULT_SIZE_DP;
+        reserveSpace = Boolean.TRUE.equals(settings.get("reserveSpace"));
     }
 
     private String anchorFor(String pos) {
@@ -330,7 +342,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private void showBar(PluginHost h, String anchor) {
         h.showOverlay(KEY,
                 OverlaySpec.at(anchor)
-                        .inset(12)
+                        .inset(EDGE_DP)
                         .layer(OverlaySpec.LAYER_VIEWS)
                         .closeOnBack(false),
                 new OverlayFactory() {
@@ -388,7 +400,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         return luminance > 0.6 ? 0xFF1B1B1F : 0xFFFFFFFF;
     }
 
-    /** Rebuilds the buttons when the setting or the orientation changed, then refreshes them. */
+    /** Rebuilds the buttons when the setting, the size or the orientation changed, then refreshes them. */
     private void rebuild() {
         LinearLayout root = rootView;
         KsTheme t = theme;
@@ -397,25 +409,61 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
 
         List<ButtonDef> list = defs;
         boolean vert = vertical;
-        if (builtFor != list || builtVertical != vert) {
+        int size = buttonSize;
+        if (builtFor != list || builtVertical != vert || builtSize != size) {
             root.removeAllViews();
             holders.clear();
             root.setOrientation(vert ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
             for (ButtonDef def : list) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(SIZE_DP), dp(SIZE_DP));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(size), dp(size));
                 if (vert) {
                     lp.bottomMargin = dp(GAP_DP);
                 } else {
                     lp.rightMargin = dp(GAP_DP);
                 }
-                root.addView(makeButton(def, ctx), lp);
+                root.addView(makeButton(def, ctx, size), lp);
             }
             builtFor = list;
             builtVertical = vert;
+            builtSize = size;
         }
         updateVisuals();
         boolean show = cameraView && !list.isEmpty();
         root.setVisibility(show ? View.VISIBLE : View.GONE);
+        applyInsets(show);
+    }
+
+    /** Reserves a free band along the edge of the buttons while they show, if the setting is on. */
+    private void applyInsets(boolean show) {
+        PluginHost h = host;
+        if (h == null) return;
+        int left = 0;
+        int top = 0;
+        int right = 0;
+        int bottom = 0;
+        if (show && reserveSpace) {
+            int band = buttonSize + 2 * EDGE_DP;
+            String pos = position;
+            if (vertical) {
+                if (pos.endsWith("left")) {
+                    left = band;
+                } else {
+                    right = band;
+                }
+            } else if (pos.startsWith("Top")) {
+                top = band;
+            } else {
+                bottom = band;
+            }
+        }
+        String key = left + "," + top + "," + right + "," + bottom;
+        if (key.equals(lastInsets)) return;
+        lastInsets = key;
+        try {
+            h.setContentInsets(left, top, right, bottom);
+        } catch (Throwable t) {
+            h.log("Could not reserve space: " + t);
+        }
     }
 
     private boolean isActive(EntityInfo info) {
@@ -512,10 +560,10 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         return "mdi:gesture-tap-button";
     }
 
-    private ImageView makeButton(final ButtonDef def, Context ctx) {
+    private ImageView makeButton(final ButtonDef def, Context ctx, int size) {
         final ImageView iv = new ImageView(ctx);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int pad = dp(ICON_PADDING_DP);
+        int pad = dp(Math.round(size * ICON_PADDING_RATIO));
         iv.setPadding(pad, pad, pad, pad);
         final Holder holder = new Holder(def, iv);
         holders.add(holder);
@@ -600,6 +648,6 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         circle.setShape(GradientDrawable.OVAL);
         circle.setColor(ok ? color("success", "primary") : color("error", "outline"));
         holder.view.setBackground(circle);
-        main.postDelayed(applyNow, 900);
+        main.postDelayed(applyNow, FLASH_MS);
     }
 }
