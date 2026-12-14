@@ -7,6 +7,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.ImageView;
@@ -55,6 +56,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     /** One row of the Buttons setting. */
     private static final class ButtonDef {
         final int index;
+        final String label;
         final String entity;
         final String icon;
         final boolean hold;
@@ -62,15 +64,23 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         final int defaultColor;
         final List<StateRule> rules;
 
-        ButtonDef(int index, String entity, String icon, boolean hold,
+        ButtonDef(int index, String label, String entity, String icon, boolean hold,
                   boolean hasDefault, int defaultColor, List<StateRule> rules) {
             this.index = index;
+            this.label = label;
             this.entity = entity;
             this.icon = icon;
             this.hold = hold;
             this.hasDefault = hasDefault;
             this.defaultColor = defaultColor;
             this.rules = rules;
+        }
+
+        /** The name to show in messages: the button's name, else its entity, else its number. */
+        String displayName() {
+            if (label.length() > 0) return label;
+            if (entity.length() > 0) return entity;
+            return "Button " + (index + 1);
         }
     }
 
@@ -91,6 +101,8 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private static final class Holder {
         final ButtonDef def;
         final ImageView view;
+        // Until this time, the green or red feedback stays and nothing repaints the button.
+        long flashUntil;
 
         Holder(ButtonDef def, ImageView view) {
             this.def = def;
@@ -103,7 +115,6 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private volatile String position = "Top left";
     private volatile boolean vertical = false;
     private volatile int buttonSize = DEFAULT_SIZE_DP;
-    private volatile boolean reserveSpace = false;
     private volatile boolean cameraView = false;
 
     private final Map<String, EntityInfo> entities = new ConcurrentHashMap<String, EntityInfo>();
@@ -120,7 +131,6 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private List<ButtonDef> builtFor;
     private boolean builtVertical;
     private int builtSize;
-    private String lastInsets;
     private final List<Holder> holders = new ArrayList<Holder>();
 
     private final Runnable applyNow = new Runnable() {
@@ -172,7 +182,6 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
             subscribed.clear();
         }
         entities.clear();
-        lastInsets = null;
     }
 
     private boolean subscribeSafely(String name) {
@@ -271,12 +280,14 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                 Object row = rows.get(i);
                 if (!(row instanceof Map)) continue;
                 Map<?, ?> map = (Map<?, ?>) row;
+                Object label = map.get("label");
                 Object entity = map.get("entity");
                 Object icon = map.get("icon");
                 Integer defaultColor = parseColor(map.get("defaultColor"));
                 boolean hasDefault = Boolean.TRUE.equals(map.get("useDefaultColor"))
                         && defaultColor != null;
                 out.add(new ButtonDef(i,
+                        label == null ? "" : String.valueOf(label).trim(),
                         entity == null ? "" : String.valueOf(entity).trim(),
                         icon == null ? "" : String.valueOf(icon).trim(),
                         Boolean.TRUE.equals(map.get("holdToRun")),
@@ -294,7 +305,6 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         buttonSize = size instanceof Number
                 ? Math.max(40, Math.min(120, ((Number) size).intValue()))
                 : DEFAULT_SIZE_DP;
-        reserveSpace = Boolean.TRUE.equals(settings.get("reserveSpace"));
     }
 
     private String anchorFor(String pos) {
@@ -430,40 +440,6 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         updateVisuals();
         boolean show = cameraView && !list.isEmpty();
         root.setVisibility(show ? View.VISIBLE : View.GONE);
-        applyInsets(show);
-    }
-
-    /** Reserves a free band along the edge of the buttons while they show, if the setting is on. */
-    private void applyInsets(boolean show) {
-        PluginHost h = host;
-        if (h == null) return;
-        int left = 0;
-        int top = 0;
-        int right = 0;
-        int bottom = 0;
-        if (show && reserveSpace) {
-            int band = buttonSize + 2 * EDGE_DP;
-            String pos = position;
-            if (vertical) {
-                if (pos.endsWith("left")) {
-                    left = band;
-                } else {
-                    right = band;
-                }
-            } else if (pos.startsWith("Top")) {
-                top = band;
-            } else {
-                bottom = band;
-            }
-        }
-        String key = left + "," + top + "," + right + "," + bottom;
-        if (key.equals(lastInsets)) return;
-        lastInsets = key;
-        try {
-            h.setContentInsets(left, top, right, bottom);
-        } catch (Throwable t) {
-            h.log("Could not reserve space: " + t);
-        }
     }
 
     private boolean isActive(EntityInfo info) {
@@ -473,7 +449,11 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     /** Colors and icons of every button, from the state of its entity. */
     private void updateVisuals() {
         if (theme == null) return;
+        long now = SystemClock.uptimeMillis();
         for (Holder holder : holders) {
+            // Leave a button alone while its green or red feedback is showing.
+            if (holder.flashUntil > now) continue;
+
             ButtonDef def = holder.def;
             EntityInfo info = def.entity.length() > 0 ? entities.get(def.entity) : null;
             boolean active = isActive(info);
@@ -631,23 +611,24 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                         }
                     });
                     if (!ok) {
-                        h.status("Action failed: " + error, true);
+                        h.status("Action failed (" + holder.def.displayName() + "): " + error, true);
                     }
                 }
             });
         } catch (Throwable t) {
-            h.log("Could not run the action: " + t);
+            h.log("Could not run the action of " + holder.def.displayName() + ": " + t);
             flash(holder, false);
         }
     }
 
-    /** Colors a button green or red for a moment, then puts its normal look back. */
+    /** Colors a button green or red for one second, then puts its normal look back. */
     private void flash(Holder holder, boolean ok) {
         if (theme == null) return;
+        holder.flashUntil = SystemClock.uptimeMillis() + FLASH_MS;
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
         circle.setColor(ok ? color("success", "primary") : color("error", "outline"));
         holder.view.setBackground(circle);
-        main.postDelayed(applyNow, FLASH_MS);
+        main.postDelayed(applyNow, FLASH_MS + 50);
     }
 }
