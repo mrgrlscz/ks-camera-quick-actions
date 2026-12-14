@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "camera-quick-actions",
   "name": "Camera Quick Actions",
-  "version": "0.2.2",
+  "version": "0.2.4",
   "apiVersion": 1,
   "minAndroidSdk": 24,
   "minAppVersion": "2026.12.16",
@@ -26,12 +26,21 @@
       "maxItems": 4,
       "description": "Up to four round buttons, shown over every camera view. Each one runs the action you pick, with the same chooser as Gestures: a Home Assistant service or script, a dashboard view and more.",
       "row": {
-        "title": "entity",
-        "subtitle": "action",
+        "title": "label",
+        "subtitle": [
+          "entity",
+          "action"
+        ],
         "icon": "icon"
       },
       "default": [],
       "fields": [
+        {
+          "key": "label",
+          "type": "string",
+          "title": "Name",
+          "description": "Optional. A name for this button in the list. Leave it empty to show its entity."
+        },
         {
           "key": "entity",
           "type": "entity",
@@ -127,7 +136,7 @@
         "Bottom right"
       ],
       "group": "Layout",
-      "description": "Which corner of the camera view the buttons sit in. A change shows up the next time you open a camera view: leave the camera view and come back."
+      "description": "Which corner of the camera view the buttons sit in."
     },
     {
       "key": "orientation",
@@ -139,15 +148,7 @@
         "Vertical"
       ],
       "group": "Layout",
-      "description": "Buttons in a row or in a column. A change shows up cleanly the next time you open a camera view: leave the camera view and come back."
-    },
-    {
-      "key": "reserveSpace",
-      "type": "boolean",
-      "title": "Reserve space for the buttons",
-      "default": false,
-      "group": "Layout",
-      "description": "Keeps a free band along the screen edge under the buttons while they show. Home Assistant dashboards and custom pages move out of its way. Whether a camera view does too depends on Kiosk Satellite."
+      "description": "Buttons in a row or in a column."
     }
   ]
 }
