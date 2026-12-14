@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "camera-quick-actions",
   "name": "Camera Quick Actions",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "apiVersion": 1,
   "minAndroidSdk": 24,
   "minAppVersion": "2026.12.16",
@@ -36,7 +36,7 @@
           "key": "entity",
           "type": "entity",
           "title": "Entity to follow",
-          "description": "Optional. The button takes this entity's icon and lights up while it is on, open or unlocked."
+          "description": "Optional. The button takes this entity's icon and colors itself from its state."
         },
         {
           "key": "icon",
@@ -56,6 +56,50 @@
           "title": "Hold to run",
           "default": false,
           "description": "Run the action only after you hold the button for a moment, for a door or a gate."
+        },
+        {
+          "key": "useDefaultColor",
+          "type": "boolean",
+          "title": "Use a default color",
+          "default": false,
+          "description": "Color the button with the default color below whenever none of its state colors matches. Off keeps the theme colors."
+        },
+        {
+          "key": "defaultColor",
+          "type": "color",
+          "title": "Default color",
+          "default": "#607D8B",
+          "visibleWhen": {
+            "key": "useDefaultColor",
+            "equals": true
+          }
+        },
+        {
+          "key": "stateColors",
+          "type": "list",
+          "title": "Colors by state",
+          "addTitle": "Add state color",
+          "maxItems": 8,
+          "description": "A color for each state of the entity. The first row that matches wins.",
+          "row": {
+            "title": "state"
+          },
+          "default": [],
+          "fields": [
+            {
+              "key": "state",
+              "type": "string",
+              "title": "State",
+              "required": true,
+              "description": "The state as Developer Tools > States shows it, such as closed, open, on, off, locked or unavailable. Separate several states with commas."
+            },
+            {
+              "key": "color",
+              "type": "color",
+              "title": "Color",
+              "default": "#2E7D32"
+            }
+          ]
         }
       ]
     },
