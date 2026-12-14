@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "camera-quick-actions",
   "name": "Camera Quick Actions",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "apiVersion": 1,
   "minAndroidSdk": 24,
   "minAppVersion": "2026.12.16",
@@ -104,6 +104,18 @@
       ]
     },
     {
+      "key": "buttonSize",
+      "type": "number",
+      "title": "Button size",
+      "default": 60,
+      "min": 40,
+      "max": 120,
+      "step": 4,
+      "unit": "dp",
+      "group": "Layout",
+      "description": "Diameter of the round buttons. The icon grows with them."
+    },
+    {
       "key": "position",
       "type": "select",
       "title": "Position",
@@ -128,6 +140,14 @@
       ],
       "group": "Layout",
       "description": "Buttons in a row or in a column. A change shows up cleanly the next time you open a camera view: leave the camera view and come back."
+    },
+    {
+      "key": "reserveSpace",
+      "type": "boolean",
+      "title": "Reserve space for the buttons",
+      "default": false,
+      "group": "Layout",
+      "description": "Keeps a free band along the screen edge under the buttons while they show. Home Assistant dashboards and custom pages move out of its way. Whether a camera view does too depends on Kiosk Satellite."
     }
   ]
 }
