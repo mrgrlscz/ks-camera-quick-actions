@@ -2,6 +2,7 @@
 package io.github.mrgrlscz.cameraquickactions;
 
 import android.content.Context;
+import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -33,10 +34,21 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private static final String ENTITY_PREFIX = "ks.ha.entity.";
     private static final int MAX_BUTTONS = 4;
     private static final int SIZE_DP = 60;
-    private static final int ICON_PADDING_DP = 16;
+    private static final int ICON_PADDING_DP = 12;
     private static final int GAP_DP = 12;
     private static final Set<String> ACTIVE_STATES = new HashSet<String>(Arrays.asList(
             "on", "open", "opening", "unlocked", "unlocking", "playing", "home", "active"));
+
+    /** One line of "Colors by state": the states it covers and the color for them. */
+    private static final class StateRule {
+        final Set<String> states;
+        final int color;
+
+        StateRule(Set<String> states, int color) {
+            this.states = states;
+            this.color = color;
+        }
+    }
 
     /** One row of the Buttons setting. */
     private static final class ButtonDef {
@@ -44,12 +56,19 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         final String entity;
         final String icon;
         final boolean hold;
+        final boolean hasDefault;
+        final int defaultColor;
+        final List<StateRule> rules;
 
-        ButtonDef(int index, String entity, String icon, boolean hold) {
+        ButtonDef(int index, String entity, String icon, boolean hold,
+                  boolean hasDefault, int defaultColor, List<StateRule> rules) {
             this.index = index;
             this.entity = entity;
             this.icon = icon;
             this.hold = hold;
+            this.hasDefault = hasDefault;
+            this.defaultColor = defaultColor;
+            this.rules = rules;
         }
     }
 
@@ -207,6 +226,35 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         main.post(applyNow);
     }
 
+    /** A color setting as an ARGB number, or null when it is missing or not a color. */
+    private Integer parseColor(Object value) {
+        if (value == null) return null;
+        try {
+            return Color.parseColor(String.valueOf(value).trim());
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private List<StateRule> parseRules(Object raw) {
+        List<StateRule> out = new ArrayList<StateRule>();
+        if (!(raw instanceof List)) return out;
+        for (Object row : (List<?>) raw) {
+            if (!(row instanceof Map)) continue;
+            Map<?, ?> map = (Map<?, ?>) row;
+            Object stateText = map.get("state");
+            Integer color = parseColor(map.get("color"));
+            if (stateText == null || color == null) continue;
+            Set<String> states = new HashSet<String>();
+            for (String part : String.valueOf(stateText).split(",")) {
+                String s = part.trim().toLowerCase(Locale.ROOT);
+                if (s.length() > 0) states.add(s);
+            }
+            if (!states.isEmpty()) out.add(new StateRule(states, color));
+        }
+        return out;
+    }
+
     private void applySettings(Map<String, Object> settings) {
         List<ButtonDef> out = new ArrayList<ButtonDef>();
         Object raw = settings.get("buttons");
@@ -218,10 +266,16 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                 Map<?, ?> map = (Map<?, ?>) row;
                 Object entity = map.get("entity");
                 Object icon = map.get("icon");
+                Integer defaultColor = parseColor(map.get("defaultColor"));
+                boolean hasDefault = Boolean.TRUE.equals(map.get("useDefaultColor"))
+                        && defaultColor != null;
                 out.add(new ButtonDef(i,
                         entity == null ? "" : String.valueOf(entity).trim(),
                         icon == null ? "" : String.valueOf(icon).trim(),
-                        Boolean.TRUE.equals(map.get("holdToRun"))));
+                        Boolean.TRUE.equals(map.get("holdToRun")),
+                        hasDefault,
+                        defaultColor == null ? 0 : defaultColor,
+                        parseRules(map.get("stateColors"))));
             }
         }
         defs = out;
@@ -326,6 +380,14 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         }
     }
 
+    /** White on a dark background, near black on a light one. */
+    private int contrast(int background) {
+        double luminance = (0.299 * Color.red(background)
+                + 0.587 * Color.green(background)
+                + 0.114 * Color.blue(background)) / 255.0;
+        return luminance > 0.6 ? 0xFF1B1B1F : 0xFFFFFFFF;
+    }
+
     /** Rebuilds the buttons when the setting or the orientation changed, then refreshes them. */
     private void rebuild() {
         LinearLayout root = rootView;
@@ -367,20 +429,47 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
             ButtonDef def = holder.def;
             EntityInfo info = def.entity.length() > 0 ? entities.get(def.entity) : null;
             boolean active = isActive(info);
+            String state = info == null ? null : info.state.trim().toLowerCase(Locale.ROOT);
+
+            // A state color first, then the default color, then the theme colors.
+            Integer custom = null;
+            boolean matched = false;
+            if (state != null) {
+                for (StateRule rule : def.rules) {
+                    if (rule.states.contains(state)) {
+                        custom = rule.color;
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if (custom == null && def.hasDefault) custom = def.defaultColor;
+
+            int background;
+            int foreground;
+            if (custom != null) {
+                background = custom;
+                foreground = contrast(background);
+            } else if (active) {
+                background = color("primary", "surface");
+                foreground = color("onPrimary", "onSurface");
+            } else {
+                background = color("surfaceContainerHigh", "surface");
+                foreground = color("onSurface", "onSurface");
+            }
 
             GradientDrawable circle = new GradientDrawable();
             circle.setShape(GradientDrawable.OVAL);
-            circle.setColor(color(active ? "primary" : "surfaceContainerHigh", "surface"));
+            circle.setColor(background);
             holder.view.setBackground(circle);
+            holder.view.setImageDrawable(pickIcon(def, info, active, foreground));
 
-            String role = active ? "onPrimary" : "onSurface";
-            holder.view.setImageDrawable(pickIcon(def, info, active, role));
-            boolean unavailable = info != null && "unavailable".equals(info.state);
-            holder.view.setAlpha(unavailable ? 0.4f : 1f);
+            boolean dim = info != null && "unavailable".equals(info.state) && !matched;
+            holder.view.setAlpha(dim ? 0.4f : 1f);
         }
     }
 
-    private Drawable pickIcon(ButtonDef def, EntityInfo info, boolean active, String role) {
+    private Drawable pickIcon(ButtonDef def, EntityInfo info, boolean active, int tint) {
         List<String> candidates = new ArrayList<String>();
         if (def.icon.length() > 0) candidates.add(def.icon);
         if (info != null && info.icon.startsWith("mdi:")) candidates.add(info.icon);
@@ -390,8 +479,11 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         candidates.add("mdi:gesture-tap-button");
         for (String name : candidates) {
             try {
-                Drawable d = theme.icon(name, role);
-                if (d != null) return d;
+                Drawable d = theme.icon(name, "onSurface");
+                if (d != null) {
+                    d.setTint(tint);
+                    return d;
+                }
             } catch (Throwable e) {
                 // Try the next one.
             }
