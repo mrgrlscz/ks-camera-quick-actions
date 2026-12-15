@@ -117,7 +117,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private volatile int buttonSize = DEFAULT_SIZE_DP;
     private volatile boolean cameraView = false;
     private volatile String viewName = "?";
-    private volatile String debugInfo = "";
+    private volatile String errorInfo = "";
 
     private final Map<String, EntityInfo> entities = new ConcurrentHashMap<String, EntityInfo>();
     private final Set<String> subscribed = new HashSet<String>();
@@ -217,21 +217,21 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         }
     }
 
-    /** The one line of status: the current view, then what the plugin saw of its own buttons. */
+    /** The one line of status: the current view, and an error if one happened. */
     private void pushStatus() {
         PluginHost h = host;
         if (h == null) return;
         String text = "Current view: " + viewName + (cameraView ? " (camera)" : "");
-        if (debugInfo.length() > 0) text = text + " | " + debugInfo;
+        if (errorInfo.length() > 0) text = text + " | " + errorInfo;
         try {
-            h.status(text, debugInfo.startsWith("error"));
+            h.status(text, errorInfo.length() > 0);
         } catch (Throwable t) {
             // Nothing to do.
         }
     }
 
     private void reportError(String where, Throwable t) {
-        debugInfo = "error in " + where + ": " + t;
+        errorInfo = "error in " + where + ": " + t;
         PluginHost h = host;
         if (h != null) {
             h.log("Error in " + where + ": " + t);
@@ -378,7 +378,6 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
             }
             shown = false;
             shownAnchor = null;
-            debugInfo = "";
         }
         main.post(applyNow);
     }
@@ -403,9 +402,9 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                         } catch (Throwable t) {
                             reportError("create", t);
                         }
-                        // Build the buttons again a moment later, and report what was measured.
-                        scheduleNudge(row, 300);
-                        scheduleNudge(row, 1500);
+                        // On some devices the first build does not show: build again a moment later.
+                        scheduleRebuild(row, 300);
+                        scheduleRebuild(row, 1500);
                         return row;
                     }
 
@@ -422,7 +421,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                 });
     }
 
-    private void scheduleNudge(final LinearLayout created, long delayMs) {
+    private void scheduleRebuild(final LinearLayout created, long delayMs) {
         main.postDelayed(new Runnable() {
             @Override public void run() {
                 if (created != rootView) return;
@@ -430,18 +429,8 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                     builtFor = null;
                     rebuild();
                 } catch (Throwable t) {
-                    reportError("nudge", t);
-                    return;
+                    reportError("rebuild", t);
                 }
-                created.post(new Runnable() {
-                    @Override public void run() {
-                        if (created != rootView) return;
-                        debugInfo = "overlay " + created.getWidth() + "x" + created.getHeight()
-                                + ", vis=" + created.getVisibility()
-                                + ", buttons=" + holders.size();
-                        pushStatus();
-                    }
-                });
             }
         }, delayMs);
     }
@@ -501,6 +490,11 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         boolean show = cameraView && !list.isEmpty();
         root.setVisibility(show ? View.VISIBLE : View.GONE);
         root.requestLayout();
+
+        if (errorInfo.length() > 0) {
+            errorInfo = "";
+            pushStatus();
+        }
     }
 
     private boolean isActive(EntityInfo info) {
