@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "camera-quick-actions",
   "name": "Camera Quick Actions",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "apiVersion": 1,
   "minAndroidSdk": 24,
   "minAppVersion": "2026.12.16",
@@ -26,26 +26,25 @@
       "maxItems": 4,
       "description": "Up to four round buttons, shown over every camera view. Each one runs the action you pick, with the same chooser as Gestures: a Home Assistant service or script, a dashboard view and more.",
       "row": {
-        "title": "label",
+        "title": "entity",
         "subtitle": [
-          "entity",
-          "action"
+          "label"
         ],
         "icon": "icon"
       },
       "default": [],
       "fields": [
         {
-          "key": "label",
-          "type": "string",
-          "title": "Name",
-          "description": "Optional. A name for this button in the list. Leave it empty to show its entity."
-        },
-        {
           "key": "entity",
           "type": "entity",
           "title": "Entity to follow",
           "description": "Optional. The button takes this entity's icon and colors itself from its state."
+        },
+        {
+          "key": "label",
+          "type": "string",
+          "title": "Name",
+          "description": "Optional. A name for this button, shown under the entity in the list. Leave it empty to show the entity's state and ID there."
         },
         {
           "key": "icon",
