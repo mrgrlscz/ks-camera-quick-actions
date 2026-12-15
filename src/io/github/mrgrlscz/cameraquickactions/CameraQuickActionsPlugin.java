@@ -340,11 +340,23 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
             }
         }
 
+        // The overlay only exists while a camera view shows, so it cannot catch touches elsewhere.
+        boolean want = cameraView && !defs.isEmpty();
         String anchor = anchorFor(position);
-        if (!shown || !anchor.equals(shownAnchor)) {
-            showBar(h, anchor);
-            shown = true;
-            shownAnchor = anchor;
+        if (want) {
+            if (!shown || !anchor.equals(shownAnchor)) {
+                showBar(h, anchor);
+                shown = true;
+                shownAnchor = anchor;
+            }
+        } else if (shown) {
+            try {
+                h.hideOverlay(KEY);
+            } catch (Throwable t) {
+                h.log("Could not hide the overlay: " + t);
+            }
+            shown = false;
+            shownAnchor = null;
         }
         main.post(applyNow);
     }
@@ -360,7 +372,6 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                     public View create(Context context, KsTheme ksTheme) {
                         LinearLayout row = new LinearLayout(context);
                         row.setOrientation(LinearLayout.HORIZONTAL);
-                        row.setVisibility(View.GONE);
                         rootView = row;
                         theme = ksTheme;
                         viewContext = context;
