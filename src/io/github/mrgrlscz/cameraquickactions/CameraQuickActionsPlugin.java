@@ -601,4 +601,95 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         return "mdi:gesture-tap-button";
     }
 
-    private ImageView
+    private ImageView makeButton(final ButtonDef def, Context ctx, int size) {
+        final ImageView iv = new ImageView(ctx);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int pad = dp(Math.round(size * ICON_PADDING_RATIO));
+        iv.setPadding(pad, pad, pad, pad);
+        final Holder holder = new Holder(def, iv);
+        holders.add(holder);
+
+        // Press feedback. Returning false lets the click and long click still happen.
+        iv.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                int action = e.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    v.setScaleX(0.92f);
+                    v.setScaleY(0.92f);
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    v.setScaleX(1f);
+                    v.setScaleY(1f);
+                }
+                return false;
+            }
+        });
+
+        if (def.hold) {
+            iv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    pulse(v);
+                }
+            });
+            iv.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View v) {
+                    run(holder);
+                    return true;
+                }
+            });
+        } else {
+            iv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    run(holder);
+                }
+            });
+        }
+        return iv;
+    }
+
+    /** A small bounce, to say that this button has to be held. */
+    private void pulse(final View v) {
+        v.animate().scaleX(1.15f).scaleY(1.15f).setDuration(120).withEndAction(new Runnable() {
+            @Override public void run() {
+                v.animate().scaleX(1f).scaleY(1f).setDuration(120);
+            }
+        });
+    }
+
+    private void run(final Holder holder) {
+        final PluginHost h = host;
+        if (h == null) return;
+        try {
+            h.runAction("buttons." + holder.def.index + ".action", new PluginHost.CommandCallback() {
+                @Override
+                public void onResult(final boolean ok, Object data, final String error) {
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            flash(holder, ok);
+                        }
+                    });
+                    if (!ok) {
+                        h.status("Action failed (" + holder.def.displayName() + "): " + error, true);
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            h.log("Could not run the action of " + holder.def.displayName() + ": " + t);
+            flash(holder, false);
+        }
+    }
+
+    /** Colors a button green or red for one second, then puts its normal look back. */
+    private void flash(Holder holder, boolean ok) {
+        if (theme == null) return;
+        holder.flashUntil = SystemClock.uptimeMillis() + FLASH_MS;
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(ok ? color("success", "primary") : color("error", "outline"));
+        holder.view.setBackground(circle);
+        main.postDelayed(applyNow, FLASH_MS + 50);
+    }
+}
