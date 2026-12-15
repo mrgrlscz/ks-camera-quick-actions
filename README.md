@@ -1,5 +1,9 @@
 # Camera Quick Actions
 
+<p align="center">
+  <img src="assets/icon.png" alt="Now Playing Clock icon" width="128">
+</p>
+
 A [Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite) plugin that adds up to four round buttons over the camera views. Each button runs an action you choose, such as a Home Assistant service or script, and can follow a Home Assistant entity.
 
 ## What it does
