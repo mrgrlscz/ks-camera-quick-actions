@@ -116,6 +116,8 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
     private volatile boolean vertical = false;
     private volatile int buttonSize = DEFAULT_SIZE_DP;
     private volatile boolean cameraView = false;
+    private volatile String viewName = "?";
+    private volatile String debugInfo = "";
 
     private final Map<String, EntityInfo> entities = new ConcurrentHashMap<String, EntityInfo>();
     private final Set<String> subscribed = new HashSet<String>();
@@ -138,7 +140,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
             try {
                 rebuild();
             } catch (Throwable t) {
-                // Never let an error escape from here.
+                reportError("update", t);
             }
         }
     };
@@ -215,14 +217,33 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         }
     }
 
-    private void applyView(Map<?, ?> data) {
-        Object view = data.get("view");
-        String name = String.valueOf(view);
-        cameraView = view != null && name.toLowerCase(Locale.ROOT).contains("camera");
+    /** The one line of status: the current view, then what the plugin saw of its own buttons. */
+    private void pushStatus() {
+        PluginHost h = host;
+        if (h == null) return;
+        String text = "Current view: " + viewName + (cameraView ? " (camera)" : "");
+        if (debugInfo.length() > 0) text = text + " | " + debugInfo;
+        try {
+            h.status(text, debugInfo.startsWith("error"));
+        } catch (Throwable t) {
+            // Nothing to do.
+        }
+    }
+
+    private void reportError(String where, Throwable t) {
+        debugInfo = "error in " + where + ": " + t;
         PluginHost h = host;
         if (h != null) {
-            h.status("Current view: " + name + (cameraView ? " (camera)" : ""), false);
+            h.log("Error in " + where + ": " + t);
         }
+        pushStatus();
+    }
+
+    private void applyView(Map<?, ?> data) {
+        Object view = data.get("view");
+        viewName = String.valueOf(view);
+        cameraView = view != null && viewName.toLowerCase(Locale.ROOT).contains("camera");
+        pushStatus();
     }
 
     private void applyEntity(String entityId, Map<String, Object> payload) {
@@ -357,6 +378,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
             }
             shown = false;
             shownAnchor = null;
+            debugInfo = "";
         }
         main.post(applyNow);
     }
@@ -379,8 +401,11 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                         try {
                             rebuild();
                         } catch (Throwable t) {
-                            // Nothing to do.
+                            reportError("create", t);
                         }
+                        // Build the buttons again a moment later, and report what was measured.
+                        scheduleNudge(row, 300);
+                        scheduleNudge(row, 1500);
                         return row;
                     }
 
@@ -395,6 +420,30 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
                         }
                     }
                 });
+    }
+
+    private void scheduleNudge(final LinearLayout created, long delayMs) {
+        main.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (created != rootView) return;
+                try {
+                    builtFor = null;
+                    rebuild();
+                } catch (Throwable t) {
+                    reportError("nudge", t);
+                    return;
+                }
+                created.post(new Runnable() {
+                    @Override public void run() {
+                        if (created != rootView) return;
+                        debugInfo = "overlay " + created.getWidth() + "x" + created.getHeight()
+                                + ", vis=" + created.getVisibility()
+                                + ", buttons=" + holders.size();
+                        pushStatus();
+                    }
+                });
+            }
+        }, delayMs);
     }
 
     private int dp(int value) {
@@ -451,6 +500,7 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         updateVisuals();
         boolean show = cameraView && !list.isEmpty();
         root.setVisibility(show ? View.VISIBLE : View.GONE);
+        root.requestLayout();
     }
 
     private boolean isActive(EntityInfo info) {
@@ -551,95 +601,4 @@ public class CameraQuickActionsPlugin implements KioskPlugin {
         return "mdi:gesture-tap-button";
     }
 
-    private ImageView makeButton(final ButtonDef def, Context ctx, int size) {
-        final ImageView iv = new ImageView(ctx);
-        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int pad = dp(Math.round(size * ICON_PADDING_RATIO));
-        iv.setPadding(pad, pad, pad, pad);
-        final Holder holder = new Holder(def, iv);
-        holders.add(holder);
-
-        // Press feedback. Returning false lets the click and long click still happen.
-        iv.setOnTouchListener(new View.OnTouchListener() {
-            @Override
-            public boolean onTouch(View v, MotionEvent e) {
-                int action = e.getActionMasked();
-                if (action == MotionEvent.ACTION_DOWN) {
-                    v.setScaleX(0.92f);
-                    v.setScaleY(0.92f);
-                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    v.setScaleX(1f);
-                    v.setScaleY(1f);
-                }
-                return false;
-            }
-        });
-
-        if (def.hold) {
-            iv.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    pulse(v);
-                }
-            });
-            iv.setOnLongClickListener(new View.OnLongClickListener() {
-                @Override
-                public boolean onLongClick(View v) {
-                    run(holder);
-                    return true;
-                }
-            });
-        } else {
-            iv.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    run(holder);
-                }
-            });
-        }
-        return iv;
-    }
-
-    /** A small bounce, to say that this button has to be held. */
-    private void pulse(final View v) {
-        v.animate().scaleX(1.15f).scaleY(1.15f).setDuration(120).withEndAction(new Runnable() {
-            @Override public void run() {
-                v.animate().scaleX(1f).scaleY(1f).setDuration(120);
-            }
-        });
-    }
-
-    private void run(final Holder holder) {
-        final PluginHost h = host;
-        if (h == null) return;
-        try {
-            h.runAction("buttons." + holder.def.index + ".action", new PluginHost.CommandCallback() {
-                @Override
-                public void onResult(final boolean ok, Object data, final String error) {
-                    main.post(new Runnable() {
-                        @Override public void run() {
-                            flash(holder, ok);
-                        }
-                    });
-                    if (!ok) {
-                        h.status("Action failed (" + holder.def.displayName() + "): " + error, true);
-                    }
-                }
-            });
-        } catch (Throwable t) {
-            h.log("Could not run the action of " + holder.def.displayName() + ": " + t);
-            flash(holder, false);
-        }
-    }
-
-    /** Colors a button green or red for one second, then puts its normal look back. */
-    private void flash(Holder holder, boolean ok) {
-        if (theme == null) return;
-        holder.flashUntil = SystemClock.uptimeMillis() + FLASH_MS;
-        GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(ok ? color("success", "primary") : color("error", "outline"));
-        holder.view.setBackground(circle);
-        main.postDelayed(applyNow, FLASH_MS + 50);
-    }
-}
+    private ImageView
